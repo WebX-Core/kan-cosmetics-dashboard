@@ -16,6 +16,7 @@ import {
   ModernFormLayout,
 } from "@/shared/components/forms/ModernFormLayout";
 import { useToast } from "@/shared/components/feedback/ToastProvider";
+import { catalogApi } from "@/features/catalog";
 
 type Form = {
   code: string;
@@ -146,6 +147,80 @@ const cleanInteger = (value: string) => (value.trim() ? Math.trunc(Number(value)
 const cleanIds = (value: string) =>
   value.split(",").map((item) => item.trim()).filter(Boolean);
 
+type Option = Readonly<{ id: string; label: string; detail?: string }>;
+
+const records = (payload: unknown): Record<string, unknown>[] => {
+  if (Array.isArray(payload)) return payload.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null);
+  if (!payload || typeof payload !== "object") return [];
+  for (const value of Object.values(payload as Record<string, unknown>)) { const found = records(value); if (found.length) return found; }
+  return [];
+};
+
+const options = (payload: unknown, fallback: string): Option[] =>
+  records(payload)
+    .map((row) => ({
+      id: String(row.id ?? ""),
+      label: String(row.title ?? row.name ?? row.code ?? fallback),
+      detail: [row.sku, row.price != null ? `Rs. ${row.price}` : ""].filter(Boolean).join(" · ") || undefined,
+    }))
+    .filter((item) => item.id);
+
+const csv = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
+
+const MultiSelect: React.FC<{
+  label: string;
+  value: string;
+  choices: Option[];
+  onChange: (value: string) => void;
+  required?: boolean;
+  loading?: boolean;
+  searchPlaceholder?: string;
+  emptyText?: string;
+  selectedText?: string;
+  helpText?: string;
+}> = ({ label, value, choices, onChange, required, loading, searchPlaceholder, emptyText = "No restriction selected (applies to all)", selectedText = "selected", helpText }) => {
+  const [search, setSearch] = React.useState("");
+  const selected = csv(value);
+  const filtered = choices.filter((item) => (item.label + " " + (item.detail ?? "")).toLowerCase().includes(search.toLowerCase()));
+  const toggle = (id: string) => onChange(selected.includes(id) ? selected.filter((item) => item !== id).join(", ") : [...selected, id].join(", "));
+  return (
+    <FormField label={label} required={required} hint={helpText}>
+      <div className="rounded-xl border border-gray-200 bg-white p-3">
+        <input
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder={searchPlaceholder ?? "Search " + label.toLowerCase() + "..."}
+          className="mb-2 h-9 w-full rounded-lg bg-[#f5f5f7] px-3 text-sm outline-none focus:ring-2 focus:ring-[var(--primary)]/10"
+        />
+        <div className="max-h-44 space-y-1 overflow-auto">
+          {loading ? (
+            <p className="px-2 py-3 text-xs text-[#86868b]">Loading...</p>
+          ) : filtered.length ? (
+            filtered.map((item) => (
+              <label key={item.id} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 hover:bg-[#f5f5f7]">
+                <input type="checkbox" checked={selected.includes(item.id)} onChange={() => toggle(item.id)} className="h-4 w-4 rounded border-gray-300 text-[var(--primary)]" />
+                <span className="min-w-0">
+                  <span className="block truncate text-sm text-[#1d1d1f]">{item.label}</span>
+                  {item.detail ? <span className="block truncate text-xs text-[#86868b]">{item.detail}</span> : null}
+                </span>
+              </label>
+            ))
+          ) : (
+            <p className="px-2 py-3 text-xs text-[#86868b]">No matching records found.</p>
+          )}
+        </div>
+        {selected.length ? (
+          <p className="mt-2 text-xs font-medium text-[var(--primary)]">
+            {selected.length} {selectedText}
+          </p>
+        ) : (
+          <p className="mt-2 text-xs text-[#86868b]">{emptyText}</p>
+        )}
+      </div>
+    </FormField>
+  );
+};
+
 export const LoyaltyRewardRuleFormPage: React.FC = () => {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -155,6 +230,10 @@ export const LoyaltyRewardRuleFormPage: React.FC = () => {
   const rules = useLoyaltyRewardRules({ page: 1, limit: 1000 });
   const create = useCreateLoyaltyRewardRule();
   const update = useUpdateLoyaltyRewardRule();
+  const categoriesQuery = catalogApi.categories.hooks.useList({ page: 1, limit: 1000 });
+  const subcategoriesQuery = catalogApi.subcategories.hooks.useList({ page: 1, limit: 1000 });
+  const productsQuery = catalogApi.products.hooks.useList({ page: 1, limit: 1000 });
+  const variantsQuery = catalogApi.productVariants.hooks.useList({ page: 1, limit: 1000 });
   const [form, setForm] = React.useState<Form>(initial);
 
   React.useEffect(() => {
@@ -394,14 +473,48 @@ export const LoyaltyRewardRuleFormPage: React.FC = () => {
             <FormField label="Maximum lifetime spend (Rs.)"><input type="number" min="0" value={form.maxLifetimePoints} onChange={(e) => set("maxLifetimePoints", e.target.value)} className={input} placeholder="Optional" /></FormField>
           </div>
           <div className="grid gap-4 md:grid-cols-2">
-            <FormField label="Product IDs" hint="Comma-separated UUIDs. Rule applies only when order contains these products.">
-              <textarea value={form.selectedProductIds} onChange={(e) => set("selectedProductIds", e.target.value)} className={textarea} placeholder="product-uuid-1, product-uuid-2" />
-            </FormField>
-            <FormField label="Variant IDs" hint="Comma-separated UUIDs for shade/variant-specific offers.">
-              <textarea value={form.selectedProductVariantIds} onChange={(e) => set("selectedProductVariantIds", e.target.value)} className={textarea} placeholder="variant-uuid-1, variant-uuid-2" />
-            </FormField>
-            <FormField label="Category IDs"><textarea value={form.selectedCategoryIds} onChange={(e) => set("selectedCategoryIds", e.target.value)} className={textarea} placeholder="category-uuid-1, category-uuid-2" /></FormField>
-            <FormField label="Subcategory IDs"><textarea value={form.selectedSubcategoryIds} onChange={(e) => set("selectedSubcategoryIds", e.target.value)} className={textarea} placeholder="subcategory-uuid-1, subcategory-uuid-2" /></FormField>
+            <MultiSelect
+              label="Product IDs"
+              value={form.selectedProductIds}
+              onChange={(value) => set("selectedProductIds", value)}
+              choices={options(productsQuery.data?.data ?? productsQuery.data, "Product")}
+              loading={productsQuery.isLoading}
+              searchPlaceholder="Search product by title, SKU..."
+              emptyText="No products selected (applies to all products if empty)"
+              selectedText="product(s) selected"
+              helpText="Rule applies only when order contains these products."
+            />
+            <MultiSelect
+              label="Variant IDs"
+              value={form.selectedProductVariantIds}
+              onChange={(value) => set("selectedProductVariantIds", value)}
+              choices={options(variantsQuery.data?.data ?? variantsQuery.data, "Variant")}
+              loading={variantsQuery.isLoading}
+              searchPlaceholder="Search variant by shade, title, SKU..."
+              emptyText="No variants selected (applies to all variants if empty)"
+              selectedText="variant(s) selected"
+              helpText="Rule applies only for shade/variant-specific offers."
+            />
+            <MultiSelect
+              label="Category IDs"
+              value={form.selectedCategoryIds}
+              onChange={(value) => set("selectedCategoryIds", value)}
+              choices={options(categoriesQuery.data?.data ?? categoriesQuery.data, "Category")}
+              loading={categoriesQuery.isLoading}
+              searchPlaceholder="Search categories..."
+              emptyText="No categories selected (applies to all categories if empty)"
+              selectedText="category(ies) selected"
+            />
+            <MultiSelect
+              label="Subcategory IDs"
+              value={form.selectedSubcategoryIds}
+              onChange={(value) => set("selectedSubcategoryIds", value)}
+              choices={options(subcategoriesQuery.data?.data ?? subcategoriesQuery.data, "Subcategory")}
+              loading={subcategoriesQuery.isLoading}
+              searchPlaceholder="Search subcategories..."
+              emptyText="No subcategories selected (applies to all subcategories if empty)"
+              selectedText="subcategory(ies) selected"
+            />
           </div>
           <div className="flex flex-wrap gap-4 text-sm text-[#424245]">
             <label className="flex items-center gap-2"><input type="checkbox" checked={form.birthdayMonthOnly} onChange={(e) => set("birthdayMonthOnly", e.target.checked)} />Only during birthday month</label>
