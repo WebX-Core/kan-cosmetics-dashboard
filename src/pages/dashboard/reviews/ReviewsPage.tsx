@@ -5,7 +5,6 @@ import { Star, CheckCircle, Clock, XCircle, BarChart2, Trash2, Globe, MoreHorizo
 import { PageLayout } from "@/shared/components/dashboard/PageLayout";
 import { StatCardV2 } from "@/shared/components/dashboard/StatCardV2";
 import { DataTableV2 } from "@/shared/components/dashboard/DataTableV2";
-import { StatusBadge } from "@/shared/components/dashboard/StatusBadge";
 import {
   AlertDialog,
   AlertDialogAction,
